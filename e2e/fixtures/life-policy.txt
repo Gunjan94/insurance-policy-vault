@@ -1,0 +1,19 @@
+Pinewood Term Life 10
+Policy name: Term Life 10
+Insurer: Pinewood Life Assurance Co. Ltd
+Policy number: PW-TL-990812
+
+Benefits
+Death benefit: S$300,000 payable to the nominated beneficiary.
+Critical illness benefit: up to S$100,000 as an accelerated payment.
+
+Waiting periods
+Suicide exclusion period: 12 months from the policy start date.
+
+Exclusions
+- Suicide within 12 months of the policy start date
+- Death while committing a criminal act
+
+Policy dates
+Policy period: 01/04/2026 to 31/03/2036
+Next premium due date: 01/04/2027
