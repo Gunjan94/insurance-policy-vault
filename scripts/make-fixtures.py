@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerates the PDF, DOCX and TXT policy fixtures used by the Playwright tests.
+"""Regenerates the PDF (prose and table), DOCX and TXT policy fixtures used by the Playwright tests.
 
 Standard library only. The wording is fictitious. Run: npm run fixtures
 """
@@ -56,6 +56,18 @@ Renewal date: 15 June 2027
 Grace period: 30 days after the premium due date.
 """
 
+# Tab-separated cells are drawn in two columns, as a benefit schedule table is in a real PDF.
+TABLE = """Gold Travel and Health Policy - Policy Schedule
+Benefit\tLimit
+Annual Limit\tS$100,000
+Baggage\tS$3,000
+Trip cancellation\tS$5,000
+Waiting period\t30 days
+Maternity waiting period\t10 months
+Renewal date\t1 Mar 2027
+Pre-existing conditions\tNot covered
+"""
+
 LIFE = """Pinewood Term Life 10
 Policy name: Term Life 10
 Insurer: Pinewood Life Assurance Co. Ltd
@@ -100,8 +112,9 @@ def make_pdf(text: str) -> bytes:
         stream_parts = []
         y = 800
         for line in page_lines:
-            if line.strip():
-                stream_parts.append(f"BT /F1 11 Tf 50 {y} Td ({pdf_escape(line)}) Tj ET")
+            for column, cell in enumerate(line.split("\t")):
+                if cell.strip():
+                    stream_parts.append(f"BT /F1 11 Tf {50 + 270 * column} {y} Td ({pdf_escape(cell)}) Tj ET")
             y -= 15
         stream = "\n".join(stream_parts).encode("latin-1")
         content_id = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
@@ -167,6 +180,7 @@ def make_docx(path: pathlib.Path, text: str) -> None:
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "travel-policy.pdf").write_bytes(make_pdf(TRAVEL))
+    (OUT / "table-policy.pdf").write_bytes(make_pdf(TABLE))
     make_docx(OUT / "health-policy.docx", HEALTH)
     (OUT / "life-policy.txt").write_text(LIFE, encoding="utf-8")
     print("Wrote fixtures to", OUT)

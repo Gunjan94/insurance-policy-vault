@@ -18,10 +18,21 @@ async function loadSamples(page: Page) {
   await expect(page.getByTestId("policy-card")).toHaveCount(4);
 }
 
+const cspViolations: string[] = [];
+
 test.beforeEach(async ({ page }) => {
+  cspViolations.length = 0;
   page.on("pageerror", (error) => {
     throw error;
   });
+  // The page ships a meta Content-Security-Policy: PDF.js, Mammoth and the exports must all work under it.
+  page.on("console", (message) => {
+    if (/Content Security Policy|Content-Security-Policy/i.test(message.text())) cspViolations.push(message.text());
+  });
+});
+
+test.afterEach(() => {
+  expect(cspViolations).toEqual([]);
 });
 
 test("ingests PDF, DOCX and TXT policies and extracts terms from each", async ({ page }) => {
@@ -60,6 +71,18 @@ test("ingests PDF, DOCX and TXT policies and extracts terms from each", async ({
   await page.getByRole("button", { name: "Open Term Life 10" }).click();
   await expect(page.getByLabel("Death benefit value")).toHaveValue(/S\$300,000/);
   await expect(page.locator(".badge-medium").first()).toBeVisible();
+});
+
+test("reads a PDF benefit table where each row is a label and a value", async ({ page }) => {
+  await page.goto("/");
+  await nav(page, "Add policy");
+  await page.getByTestId("file-input").setInputFiles(fixture("table-policy.pdf"));
+  await expect(page.locator(".result.ok")).toContainText("7 items extracted");
+  await nav(page, "Vault");
+  await page.getByRole("button", { name: /^Open / }).click();
+  await expect(page.getByLabel("Baggage value")).toHaveValue("S$3,000");
+  await expect(page.getByLabel("Maternity waiting period value")).toHaveValue("10 months");
+  await expect(page.getByLabel("Renewal date value")).toHaveValue("1 Mar 2027");
 });
 
 test("pasted text is extracted and unsupported files are rejected with a message", async ({ page }) => {
