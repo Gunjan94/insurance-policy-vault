@@ -3,6 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "description": "PolicyLens: a private, local-only vault that extracts and compares insurance policy terms with transparent rules.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,7 +27,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.1",
-    "@types/node": "^26.6.12",
+    "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

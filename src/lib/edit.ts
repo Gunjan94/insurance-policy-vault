@@ -7,7 +7,8 @@ export function deriveNumbers(category: Category, label: string, value: string):
   const cleared: Partial<PolicyField> = { amount: undefined, currency: undefined, days: undefined, isoDate: undefined };
   if (category === "limit") {
     const money = parseAmounts(value)[0];
-    return money ? { ...cleared, amount: money.amount, currency: money.currency } : cleared;
+    // An ambiguous figure such as "S$100 000" stays in the text only.
+    return money && !money.ambiguous ? { ...cleared, amount: money.amount, currency: money.currency } : cleared;
   }
   if (category === "waiting") {
     if (/^\s*(none|nil|no waiting|zero|n\/a)/i.test(value)) return { ...cleared, days: 0 };

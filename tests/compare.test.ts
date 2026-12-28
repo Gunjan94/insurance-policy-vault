@@ -59,6 +59,60 @@ describe("comparePolicies", () => {
   });
 });
 
+function compareText(a: string, b: string) {
+  const make = (text: string) => extractPolicy(text, { sourceName: "x.txt", sourceKind: "paste", now: NOW });
+  return comparePolicies([make(a), make(b)]).rows;
+}
+
+describe("comparison units and durations", () => {
+  it("F6: treats the same amount per day and per policy year as different", () => {
+    const [row] = compareText("Hospital room and board: S$300 per day", "Hospital room and board: S$300 per policy year");
+    expect(row.differs).toBe(true);
+    expect(row.cells.map((cell) => cell?.unit)).toEqual(["day", "policy year"]);
+  });
+
+  it("F6: treats per visit and per policy year as different", () => {
+    const [row] = compareText("Specialist consultation: S$150 per visit", "Specialist consultation: S$150 per policy year");
+    expect(row.differs).toBe(true);
+  });
+
+  it("F6: does not mark a largest figure across different units", () => {
+    const [row] = compareText("Hospital room and board: S$300 per day", "Hospital room and board: S$9,000 per policy year");
+    expect(row.differs).toBe(true);
+    expect(row.largestIndex).toBeNull();
+  });
+
+  it("F6: equal amounts with the same unit still match, and a missing unit is not a difference", () => {
+    expect(compareText("Hospital room and board: S$300 per day", "Hospital room and board: S$300 each day")[0].differs).toBe(false);
+    expect(compareText("Annual limit: S$100,000", "Annual limit: S$100,000 per policy year")[0].differs).toBe(false);
+  });
+
+  it("F6: still marks the largest figure when units match", () => {
+    const [row] = compareText("Hospital room and board: S$300 per day", "Hospital room and board: S$400 per day");
+    expect(row.largestIndex).toBe(1);
+  });
+
+  it("F13: 12 months and 1 year are the same waiting period", () => {
+    const [row] = compareText("Waiting period for maternity: 12 months", "Waiting period for maternity: 1 year");
+    expect(row.differs).toBe(false);
+    expect(compareText("Waiting period for maternity: 12 months", "Waiting period for maternity: 13 months")[0].differs).toBe(true);
+    expect(compareText("Waiting period for maternity: 30 days", "Waiting period for maternity: 45 days")[0].differs).toBe(true);
+  });
+
+  it("F8: keys waiting rows on the label, so a 30-day illness period is not filed under maternity", () => {
+    const rows = compareText("Waiting period: 30 days for illness and 9 months for maternity.", "Waiting period for maternity: 10 months");
+    const maternity = rows.find((row) => row.key === "maternity");
+    expect(maternity?.cells.map((cell) => cell?.days)).toEqual([270, 300]);
+    expect(rows.find((row) => row.label === "Waiting period for illness")?.cells[1]).toBeNull();
+  });
+
+  it("F11: a different co-insurance percentage is a difference even when the cap matches", () => {
+    const [row] = compareText("Co-insurance: 10% of the bill, capped at S$3,000 per policy year.", "Co-insurance: 20% of the bill, capped at S$3,000 per policy year.");
+    expect(row.key).toBe("copay");
+    expect(row.differs).toBe(true);
+  });
+});
+
 describe("coverage gap checklist", () => {
   it("reports where a selected need appears in extracted terms", () => {
     const result = evaluateNeed(NEED_BY_ID["pre-existing"], healthA);

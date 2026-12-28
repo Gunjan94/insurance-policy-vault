@@ -1,5 +1,6 @@
 import { canonicalKey } from "./canonical";
-import { formatDuration, formatIsoDate, formatMoney, parseAmounts } from "./parse";
+import { formatDuration, formatIsoDate, formatMoney, parseAmounts, wholeMonths } from "./parse";
+import { GENERIC_WAITING_LABEL } from "./rules";
 import type { Category, Confidence, Policy, PolicyField } from "./types";
 import { CATEGORIES } from "./types";
 import { jaccard } from "./util";
@@ -9,6 +10,8 @@ export interface CompareCell {
   display: string;
   amount?: number;
   currency?: string;
+  /** What the amount is per: day, visit, claim, trip, policy year, lifetime and so on. Unset when the text names none. */
+  unit?: string;
   days?: number;
   isoDate?: string;
   confidence: Confidence;
@@ -41,6 +44,28 @@ function displayFor(field: PolicyField): string {
   return field.value;
 }
 
+const UNIT_PATTERNS: [string, RegExp][] = [
+  ["lifetime", /\blifetime\b/i],
+  ["day", /\b(?:per|each(?: and every)?|every|a)\s+(?:day|night)\b|\/\s?day\b|\bdaily\b/i],
+  ["visit", /\b(?:per|each(?: and every)?|every|a)\s+(?:visit|consultation)\b/i],
+  ["claim", /\b(?:per|each(?: and every)?|every|a)\s+(?:claim|incident|illness|disability|event|item|procedure)\b/i],
+  ["trip", /\b(?:per|each(?: and every)?|every|a)\s+trip\b/i],
+  ["person", /\b(?:per|each(?: and every)?|every|a)\s+(?:insured\s+)?person\b/i],
+  ["policy year", /\b(?:per|each(?: and every)?|every|a)\s+(?:policy\s+)?(?:year|annum)\b|\bannual(?:ly)?\b|\byearly\b|\bp\.a\b/i],
+  ["month", /\b(?:per|each(?: and every)?|every|a)\s+month\b|\bmonthly\b|\/\s?month\b/i],
+  ["week", /\b(?:per|each(?: and every)?|every|a)\s+week\b|\bweekly\b|\/\s?week\b/i],
+  ["admission", /\b(?:per|each(?: and every)?|every|a)\s+(?:hospital\s+)?admission\b/i],
+  ["accident", /\b(?:per|each(?: and every)?|every|a)\s+accident\b/i],
+  ["delivery", /\b(?:per|each(?: and every)?|every|a)\s+delivery\b/i],
+];
+
+/** The unit comes only from the words next to the first amount, so a label or a second figure cannot change it. */
+function unitOf(field: PolicyField): string | undefined {
+  const amounts = parseAmounts(field.value);
+  const text = amounts.length ? field.value.slice(amounts[0].index, amounts[1]?.index) : field.value;
+  return UNIT_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
+}
+
 function lowestConfidence(fields: PolicyField[]): Confidence {
   const order: Confidence[] = ["low", "medium", "high", "verified"];
   return fields.reduce<Confidence>((worst, field) => (order.indexOf(field.confidence) < order.indexOf(worst) ? field.confidence : worst), "verified");
@@ -53,6 +78,7 @@ function toCell(fields: PolicyField[]): CompareCell {
     display: [...new Set(fields.map(displayFor))].join("  |  "),
     amount: first.amount,
     currency: first.currency,
+    unit: first.category === "limit" ? unitOf(first) : undefined,
     days: first.days,
     isoDate: first.isoDate,
     confidence: lowestConfidence(fields),
@@ -60,10 +86,19 @@ function toCell(fields: PolicyField[]): CompareCell {
   };
 }
 
+/** Two units clash only when both are known and different. */
+function unitsClash(a: CompareCell, b: CompareCell): boolean {
+  return a.unit !== undefined && b.unit !== undefined && a.unit !== b.unit;
+}
+
 function cellsEqual(a: CompareCell | null, b: CompareCell | null): boolean {
   if (!a || !b) return false;
-  if (a.amount !== undefined && b.amount !== undefined) return a.amount === b.amount && a.currency === b.currency;
-  if (a.days !== undefined && b.days !== undefined) return a.days === b.days;
+  if (a.amount !== undefined && b.amount !== undefined) return a.amount === b.amount && a.currency === b.currency && !unitsClash(a, b);
+  if (a.days !== undefined && b.days !== undefined) {
+    const monthsA = wholeMonths(a.days);
+    const monthsB = wholeMonths(b.days);
+    return monthsA !== undefined && monthsB !== undefined ? monthsA === monthsB : a.days === b.days;
+  }
   if (a.isoDate && b.isoDate) return a.isoDate === b.isoDate;
   return a.display.toLowerCase() === b.display.toLowerCase();
 }
@@ -78,7 +113,8 @@ function finishRow(category: Category, key: string, label: string, cells: (Compa
       .map((cell, index) => ({ cell, index }))
       .filter((entry): entry is { cell: CompareCell; index: number } => entry.cell?.amount !== undefined);
     const currencies = new Set(numeric.map((entry) => entry.cell.currency));
-    if (numeric.length > 1 && currencies.size === 1) {
+    const units = new Set(numeric.map((entry) => entry.cell.unit).filter((unit) => unit !== undefined));
+    if (numeric.length > 1 && currencies.size === 1 && units.size <= 1) {
       const max = Math.max(...numeric.map((entry) => entry.cell.amount ?? 0));
       const winners = numeric.filter((entry) => entry.cell.amount === max);
       if (winners.length === 1 && numeric.some((entry) => entry.cell.amount !== max)) largestIndex = winners[0].index;
@@ -93,7 +129,9 @@ function keyedRows(category: Category, policies: Policy[]): CompareRow[] {
   const byKey = new Map<string, PolicyField[][]>();
   policies.forEach((policy, policyIndex) => {
     for (const field of policy.fields.filter((item) => item.category === category)) {
-      const { key, display } = canonicalKey(category === "waiting" ? `${field.label} ${field.value}` : field.label, category);
+      // A waiting row is keyed on its label. The value is only consulted when the label names no topic.
+      const generic = category === "waiting" && GENERIC_WAITING_LABEL.test(field.label.trim());
+      const { key, display } = canonicalKey(generic ? `${field.label} ${field.value}` : field.label, category);
       if (!byKey.has(key)) {
         byKey.set(key, policies.map(() => []));
         order.push(key);

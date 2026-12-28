@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildCsv, buildHtmlReport, csvCell } from "../src/lib/exporters";
 import { extractPolicy } from "../src/lib/extract";
 import { SAMPLES, sampleText } from "../src/lib/samples";
 import { STORAGE_KEY, buildJsonExport, loadVault, parseJsonImport, saveVault } from "../src/lib/storage";
+import { RAW_TEXT_MAX } from "../src/lib/types";
 import type { KeyValueStore } from "../src/lib/storage";
 
 const NOW = new Date("2026-12-20T10:00:00");
@@ -60,6 +62,76 @@ describe("storage", () => {
     expect(imported[0].id).not.toBe(policies[0].id);
     expect(parseJsonImport("[]").error).toMatch(/no policies/i);
     expect(parseJsonImport("nope").error).toMatch(/not valid json/i);
+  });
+});
+
+describe("import validation", () => {
+  const wrap = (policy: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ app: "PolicyLens", version: 1, policies: [policy], ...extra });
+
+  it("F15: drops an isoDate that is not a real calendar date", () => {
+    const field = { category: "renewal", label: "Renewal date", value: "x" };
+    const { policies: imported } = parseJsonImport(wrap({ name: "A", fields: [{ ...field, isoDate: "2027-13-45" }, { ...field, isoDate: "2027-02-29" }, { ...field, isoDate: "2027-02-28" }] }));
+    expect(imported[0].fields.map((f) => f.isoDate)).toEqual([undefined, undefined, "2027-02-28"]);
+  });
+
+  it("F15: gives duplicate field ids new ids so edit and delete hit one field", () => {
+    const { policies: imported } = parseJsonImport(
+      wrap({ name: "A", fields: [{ id: "f", category: "limit", label: "a", value: "S$1" }, { id: "f", category: "limit", label: "b", value: "S$2" }] }),
+    );
+    const ids = imported[0].fields.map((f) => f.id);
+    expect(ids[0]).toBe("f");
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("F15: replaces an unparseable createdAt and normalises a valid one", () => {
+    const junk = parseJsonImport(wrap({ name: "A", createdAt: "<script>", updatedAt: 5, fields: [] })).policies[0];
+    expect(Number.isNaN(Date.parse(junk.createdAt))).toBe(false);
+    expect(Number.isNaN(Date.parse(junk.updatedAt))).toBe(false);
+    expect(junk.createdAt).not.toContain("<");
+    const good = parseJsonImport(wrap({ name: "A", createdAt: "2026-03-01T10:00:00Z", fields: [] })).policies[0];
+    expect(good.createdAt).toBe("2026-03-01T10:00:00.000Z");
+  });
+
+  it("F15: refuses a backup from a newer version with a clear message", () => {
+    const result = parseJsonImport(wrap({ name: "A", fields: [] }, { version: 99 }));
+    expect(result.policies).toHaveLength(0);
+    expect(result.error).toMatch(/newer version of PolicyLens/);
+    expect(result.error).toContain("99");
+  });
+
+  it("F15: tells the user when long source text was cut", () => {
+    const result = parseJsonImport(wrap({ name: "A", rawText: "x".repeat(RAW_TEXT_MAX + 5), fields: [] }));
+    expect(result.error).toBeNull();
+    expect(result.policies[0].rawText).toHaveLength(RAW_TEXT_MAX);
+    expect(result.notice).toMatch(/200,000 characters/);
+    expect(parseJsonImport(wrap({ name: "A", rawText: "short", fields: [] })).notice).toBeUndefined();
+  });
+});
+
+describe("content security policy", () => {
+  const strict = [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ];
+
+  it("F14: index.html carries the audited policy as a meta tag, without frame-ancestors", () => {
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html);
+    expect(meta).not.toBeNull();
+    expect(meta![1].split(/;\s*/)).toEqual(strict);
+    expect(meta![1]).not.toContain("frame-ancestors");
+  });
+
+  it("F14: the generated report blocks scripts and requests itself", () => {
+    const html = buildHtmlReport({ policies, needIds: [], now: NOW });
+    expect(html).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`);
   });
 });
 

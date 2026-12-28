@@ -198,6 +198,7 @@ export function buildHtmlReport({ policies, needIds, now = new Date() }: ReportO
   const generated = now.toISOString().slice(0, 10);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>PolicyLens report ${generated}</title><style>${STYLE}</style></head>
 <body>
 <header class="cover"><h1>PolicyLens report</h1><p>${policies.length} polic${policies.length === 1 ? "y" : "ies"} · generated ${generated} · created locally in your browser</p></header>

@@ -9,7 +9,7 @@ PolicyLens uses no AI model, makes no network calls and gives no advice. It does
 ## Features
 
 - **Local parsing.** PDF.js reads PDFs, Mammoth reads DOCX, TXT/Markdown are read directly. Nothing is uploaded.
-- **Transparent extraction.** 13 named rules (see the in-app “How it works” page and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). Each field shows the rule that produced it, the source line, and a confidence of High, Medium or Low.
+- **Transparent extraction.** 14 named rules (see the in-app “How it works” page and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). Each field shows the rule that produced it, the source line, and a confidence of High, Medium or Low.
 - **Review and edit.** Change any label or value, re-categorise an item, add items you found yourself, delete noise, or mark an item verified. Edited values re-derive their amount, duration or date. A source panel highlights the exact excerpt.
 - **Policy vault.** Stored in `localStorage`. Search across names, insurers, limits, exclusions and excerpts. Filter by type, by items that need review, and by dates within 90 days. Sort by recent, name or next renewal.
 - **Four fictitious sample policies** (two health, one life, one travel). Their dates are generated relative to today.
@@ -45,20 +45,20 @@ The repository pins the public npm registry in `.npmrc`.
 | `npm run preview` | Serve the build on 127.0.0.1 |
 | `npm run lint` | ESLint and `tsc --noEmit` |
 | `npm test` | Vitest unit tests |
-| `npm run test:e2e` | Playwright tests (starts the dev server on port 5177) |
+| `npm run test:e2e` | Playwright tests (builds the app and serves the production bundle on port 5177, so the Content-Security-Policy is exercised) |
 | `npm run screenshots` | Regenerates `docs/images/` |
-| `npm run fixtures` | Regenerates the PDF/DOCX/TXT test fixtures (Python 3, standard library only) |
+| `npm run fixtures` | Regenerates the PDF (prose and table), DOCX and TXT test fixtures (Python 3, standard library only) |
 
 First-time Playwright setup: `npx playwright install chromium`.
 
 ## Tests
 
-- **Unit (Vitest).** 45 tests covering money, duration and date parsing, every extraction rule, editing, comparison, the checklist, search and filters, storage recovery from corrupt data, JSON import, CSV formula-injection guarding and HTML report escaping.
-- **End to end (Playwright).** Five tests: PDF, DOCX and TXT ingestion; pasted text and unsupported-file errors; editing, saving and reload persistence; comparison with HTML, CSV and JSON export and a JSON round trip; the checklist.
+- **Unit (Vitest).** 133 tests covering money, duration and date parsing, every extraction rule (including the wordings found in two manual audits: table rows, Indian digit grouping, negated waiting periods, exclusion lead-ins), a golden test of 12 synthetic policy texts that catches extractor changes, editing, comparison units and durations, the checklist, search and filters, storage recovery from corrupt data, JSON import validation, the Content-Security-Policy meta tags, CSV formula-injection guarding and HTML report escaping.
+- **End to end (Playwright).** Seven tests, each failing on any Content-Security-Policy violation: PDF, DOCX and TXT ingestion; a PDF benefit table read row by row; pasted text and unsupported-file errors; editing, saving and reload persistence; comparison with HTML, CSV and JSON export and a JSON round trip; the checklist; the How it works page fitting a 375px phone.
 
 ## Privacy
 
-Files are read in the browser and never sent anywhere. The vault lives in this browser’s `localStorage`, so clearing site data erases it. Use the JSON backup to move it. The app has no analytics, accounts or remote fonts.
+Files are read in the browser and never sent anywhere. The vault lives in this browser’s `localStorage`, so clearing site data erases it. Use the JSON backup to move it. The app has no analytics, accounts or remote fonts. `index.html` carries a Content-Security-Policy meta tag (`default-src 'none'`, scripts, workers, styles and images from the app’s own origin only, no connections elsewhere), and the exported HTML report carries one that blocks scripts and every request. A meta tag cannot set `frame-ancestors`, so framing protection would need a response header from whatever hosts the build.
 
 ## Important
 
