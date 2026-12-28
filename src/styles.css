@@ -465,15 +465,17 @@ input[type="checkbox"] {
 
 .counts {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 4px 0;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
+  overflow: hidden;
 }
 
 .counts div {
-  padding: 6px 8px;
+  min-width: 0;
+  padding: 6px 4px;
   text-align: center;
   border-right: 1px solid var(--line);
 }
@@ -483,8 +485,8 @@ input[type="checkbox"] {
 }
 
 .counts dt {
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
+  font-size: 10px;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--muted);
 }
