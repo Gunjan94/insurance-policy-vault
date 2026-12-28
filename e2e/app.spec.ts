@@ -208,3 +208,12 @@ test("checklist reports selected needs and drafts neutral questions", async ({ p
   await nav(page, "Checklist");
   await expect(page.getByLabel("Baggage and belongings")).toBeChecked();
 });
+
+test("the How it works page fits a 375px phone without sideways scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  await nav(page, "How it works");
+  await expect(page.getByRole("heading", { name: "How extraction works" })).toBeVisible();
+  const widths = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, window: window.innerWidth }));
+  expect(widths.page).toBeLessThanOrEqual(widths.window);
+});
