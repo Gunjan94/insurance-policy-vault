@@ -1,5 +1,6 @@
 import type { Category, Confidence, Policy, PolicyField, PolicyType, SourceKind, VaultState } from "./types";
-import { CATEGORIES, POLICY_TYPES } from "./types";
+import { isRealIsoDate } from "./parse";
+import { CATEGORIES, POLICY_TYPES, RAW_TEXT_MAX } from "./types";
 import { newId } from "./util";
 
 export const STORAGE_KEY = "policylens.vault.v1";
@@ -17,6 +18,12 @@ const SOURCE_KINDS: SourceKind[] = ["pdf", "docx", "txt", "paste", "sample", "im
 
 function asString(value: unknown, fallback = "", max = 200_000): string {
   return typeof value === "string" ? value.slice(0, max) : fallback;
+}
+
+/** Keeps a valid timestamp (as ISO text) and replaces anything else with the fallback. */
+function asTimestamp(value: unknown, fallback: string): string {
+  const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(time) ? fallback : new Date(time).toISOString();
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -41,7 +48,7 @@ export function sanitiseField(input: unknown): PolicyField | null {
     amount: asNumber(input.amount),
     currency: asString(input.currency, "", 8) || undefined,
     days: asNumber(input.days),
-    isoDate: /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? isoDate : undefined,
+    isoDate: isRealIsoDate(isoDate) ? isoDate : undefined,
     excerpt: asString(input.excerpt, "", 1_000),
     line: asNumber(input.line) ?? 0,
     ruleId: asString(input.ruleId, "manual", 60),
@@ -55,8 +62,17 @@ export function sanitisePolicy(input: unknown): Policy | null {
   const now = new Date().toISOString();
   const type: PolicyType = POLICY_TYPES.includes(input.type as PolicyType) ? (input.type as PolicyType) : "other";
   const sourceKind: SourceKind = SOURCE_KINDS.includes(input.sourceKind as SourceKind) ? (input.sourceKind as SourceKind) : "import";
+  const seenIds = new Set<string>();
   const fields = Array.isArray(input.fields)
-    ? input.fields.map(sanitiseField).filter((field): field is PolicyField => field !== null)
+    ? input.fields
+        .map(sanitiseField)
+        .filter((field): field is PolicyField => field !== null)
+        .map((field) => {
+          // Two fields with one id would be edited and deleted together.
+          const unique = seenIds.has(field.id) ? { ...field, id: newId() } : field;
+          seenIds.add(unique.id);
+          return unique;
+        })
     : [];
   const name = asString(input.name, "", 200).trim();
   if (!name && fields.length === 0) return null;
@@ -68,9 +84,9 @@ export function sanitisePolicy(input: unknown): Policy | null {
     policyNumber: asString(input.policyNumber, "", 60),
     sourceName: asString(input.sourceName, "", 300),
     sourceKind,
-    createdAt: asString(input.createdAt, now, 40),
-    updatedAt: asString(input.updatedAt, now, 40),
-    rawText: asString(input.rawText),
+    createdAt: asTimestamp(input.createdAt, now),
+    updatedAt: asTimestamp(input.updatedAt, now),
+    rawText: asString(input.rawText, "", RAW_TEXT_MAX),
     fields,
     notes: asString(input.notes, "", 5_000),
   };
@@ -119,17 +135,27 @@ export function buildJsonExport(policies: Policy[], now: Date = new Date()): str
 }
 
 /** Parses a JSON backup. New ids are assigned so imports never overwrite existing policies. */
-export function parseJsonImport(text: string): { policies: Policy[]; error: string | null } {
+export function parseJsonImport(text: string): { policies: Policy[]; error: string | null; notice?: string } {
   try {
     const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed) && typeof parsed.version === "number" && parsed.version > EXPORT_VERSION) {
+      return {
+        policies: [],
+        error: `This backup was made by a newer version of PolicyLens (file format ${parsed.version}; this version reads up to ${EXPORT_VERSION}). Update PolicyLens and try again.`,
+      };
+    }
     const list = isRecord(parsed) ? parsed.policies : parsed;
     if (!Array.isArray(list)) return { policies: [], error: "This file is not a PolicyLens export." };
+    const cut = list.filter((item) => isRecord(item) && typeof item.rawText === "string" && item.rawText.length > RAW_TEXT_MAX).length;
     const policies = list
       .map(sanitisePolicy)
       .filter((policy): policy is Policy => policy !== null)
       .map((policy) => ({ ...policy, id: newId(), sourceKind: "import" as SourceKind }));
     if (policies.length === 0) return { policies: [], error: "No policies were found in this file." };
-    return { policies, error: null };
+    const notice = cut
+      ? `${cut} polic${cut === 1 ? "y has" : "ies have"} source text longer than ${RAW_TEXT_MAX.toLocaleString("en-US")} characters. Only the first ${RAW_TEXT_MAX.toLocaleString("en-US")} characters were kept, so the source view stops there.`
+      : undefined;
+    return { policies, error: null, notice };
   } catch {
     return { policies: [], error: "This file is not valid JSON." };
   }

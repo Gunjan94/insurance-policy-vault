@@ -26,13 +26,13 @@ export function ExportView({ policies, selectedNeeds, onImport, onClear, notify 
 
   async function importFile(file: File | undefined) {
     if (!file) return;
-    const { policies: imported, error } = parseJsonImport(await file.text());
+    const { policies: imported, error, notice } = parseJsonImport(await file.text());
     if (error) {
       setImportError(error);
     } else {
       setImportError("");
       onImport(imported);
-      notify(`Imported ${imported.length} polic${imported.length === 1 ? "y" : "ies"}.`);
+      notify(`Imported ${imported.length} polic${imported.length === 1 ? "y" : "ies"}.${notice ? ` ${notice}` : ""}`);
     }
     if (importRef.current) importRef.current.value = "";
   }

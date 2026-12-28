@@ -4,6 +4,7 @@ import { PageHeader } from "../components/ui";
 import { extractPolicy } from "../lib/extract";
 import { ACCEPTED_EXTENSIONS, FileExtractionError, extractTextFromFile, sourceKindFor } from "../lib/fileText";
 import type { Policy } from "../lib/types";
+import { RAW_TEXT_MAX } from "../lib/types";
 
 interface Props {
   onAdd: (policies: Policy[]) => void;
@@ -16,6 +17,11 @@ interface Result {
   status: "ok" | "error";
   message: string;
   policyId?: string;
+}
+
+/** Only the first RAW_TEXT_MAX characters are stored, so the source view cannot show text past that point. */
+function truncationNote(text: string): string {
+  return text.length > RAW_TEXT_MAX ? `. Only the first ${RAW_TEXT_MAX.toLocaleString("en-US")} characters are kept, so the source view stops there` : "";
 }
 
 export function AddView({ onAdd, onOpen, onLoadSamples }: Props) {
@@ -41,7 +47,7 @@ export function AddView({ onAdd, onOpen, onLoadSamples }: Props) {
           name: file.name,
           status: "ok",
           policyId: policy.id,
-          message: `${policy.fields.length} item${policy.fields.length === 1 ? "" : "s"} extracted from ${text.length.toLocaleString("en-US")} characters`,
+          message: `${policy.fields.length} item${policy.fields.length === 1 ? "" : "s"} extracted from ${text.length.toLocaleString("en-US")} characters${truncationNote(text)}`,
         });
       } catch (error) {
         const message = error instanceof FileExtractionError ? error.message : `${file.name} could not be read.`;
@@ -65,7 +71,7 @@ export function AddView({ onAdd, onOpen, onLoadSamples }: Props) {
     if (pastedName.trim()) policy.name = pastedName.trim();
     onAdd([policy]);
     setResults([
-      { name: policy.name, status: "ok", policyId: policy.id, message: `${policy.fields.length} item${policy.fields.length === 1 ? "" : "s"} extracted from pasted text` },
+      { name: policy.name, status: "ok", policyId: policy.id, message: `${policy.fields.length} item${policy.fields.length === 1 ? "" : "s"} extracted from pasted text${truncationNote(text)}` },
     ]);
     setPasted("");
     setPastedName("");
