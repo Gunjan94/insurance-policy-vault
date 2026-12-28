@@ -33,7 +33,7 @@ const CANONICAL: CanonicalRule[] = [
   { key: "hospital", display: "Hospitalisation", pattern: /hospital|in-?patient/i },
   { key: "annual-limit", display: "Annual limit", pattern: /annual (claim )?limit|per policy year|yearly limit|overall annual/i },
   { key: "lifetime-limit", display: "Lifetime limit", pattern: /lifetime/i },
-  { key: "copay", display: "Co-payment", pattern: /co-?pay/i },
+  { key: "copay", display: "Co-insurance / co-payment", pattern: /co-?pay|co-?insurance/i },
   { key: "excess", display: "Excess / deductible", pattern: /excess|deductible/i },
   { key: "trip-cancellation", display: "Trip cancellation", pattern: /trip cancel|cancellation/i },
   { key: "trip-interruption", display: "Trip interruption", pattern: /interruption|curtail/i },

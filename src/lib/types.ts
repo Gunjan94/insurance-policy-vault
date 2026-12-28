@@ -28,6 +28,9 @@ export const CATEGORY_SINGULAR: Record<Category, string> = {
   renewal: "Renewal / date",
 };
 
+/** Longest source text kept per policy. Longer text is cut when the policy is stored. */
+export const RAW_TEXT_MAX = 200_000;
+
 export interface PolicyField {
   id: string;
   category: Category;

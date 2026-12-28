@@ -5,6 +5,8 @@ export interface Money {
   index: number;
   amount: number;
   currency: string;
+  /** True when the digits could be read two ways (100 000, 1.000, 30,00). The amount is then only a guess. */
+  ambiguous: boolean;
 }
 
 export interface Duration {
@@ -21,9 +23,13 @@ export interface FoundDate {
   ambiguous: boolean;
 }
 
-const CURRENCY = "S\\$|US\\$|A\\$|HK\\$|NT\\$|\\$|SGD|USD|EUR|GBP|AUD|MYR|INR|HKD|RM|Rs\\.?|₹|€|£";
+const CURRENCY = "S\\s?\\$|US\\$|A\\$|HK\\$|NT\\$|\\$|(?:SGD|USD|EUR|GBP|AUD|MYR|INR|HKD)\\$?|RM|Rs\\.?|₹|€|£";
 const CODE = "SGD|USD|EUR|GBP|AUD|MYR|INR|HKD";
-const NUMBER = "\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?";
+// In order: 1.000.000 and 30.000,00 (European), 1,000,000 (western), 5,00,000 (Indian), 100 000 (space, ambiguous), plain.
+const NUMBER =
+  "(?:\\d{1,3}(?:\\.\\d{3}){2,}(?:,\\d{1,2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{1,2}|\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d{1,2}(?:,\\d{2})+,\\d{3}(?:\\.\\d+)?|\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+(?:\\.\\d+)?)(?!\\d)";
+/** Text right after an amount that shows the digits were grouped in a way the number pattern did not read. */
+const GROUPING_TAIL = /^(?:[.,]\d|[ \u00a0]\d{3}(?!\d))/;
 const MULTIPLIER = "(?:\\s?(million|mil|thousand|lakhs?|crores?|m|k)\\b)?";
 
 const CURRENCY_CODES: Record<string, string> = {
@@ -61,27 +67,33 @@ function multiplierValue(word: string | undefined): number {
 }
 
 export function normaliseCurrency(raw: string): string {
-  const key = raw.toUpperCase();
-  return CURRENCY_CODES[key] ?? CURRENCY_CODES[raw] ?? (raw === "$" ? "$" : key);
+  const key = raw.replace(/\s+/g, "").replace(/^([A-Za-z]{3})\$$/, "$1").toUpperCase();
+  return CURRENCY_CODES[key] ?? (key === "$" ? "$" : key);
+}
+
+function readNumber(token: string): { value: number; ambiguous: boolean } {
+  if (/[ \u00a0]/.test(token)) return { value: Number(token.replace(/[ \u00a0]/g, "")), ambiguous: true };
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(token) && (token.split(".").length > 2 || token.includes(","))) {
+    return { value: Number(token.replace(/\./g, "").replace(",", ".")), ambiguous: false };
+  }
+  return { value: Number(token.replace(/,/g, "")), ambiguous: /^\d{1,3}\.\d{3}$/.test(token) };
 }
 
 /** Finds every currency amount in the text, in order of appearance. */
 export function parseAmounts(text: string): Money[] {
   const found: Money[] = [];
-  const prefixed = new RegExp(`(?<![A-Za-z])(${CURRENCY})\\s?(${NUMBER})${MULTIPLIER}`, "gi");
-  for (const match of text.matchAll(prefixed)) {
-    const amount = Number(match[2].replace(/,/g, "")) * multiplierValue(match[3]);
-    if (Number.isFinite(amount)) {
-      found.push({ text: match[0], index: match.index, amount, currency: normaliseCurrency(match[1]) });
-    }
-  }
-  const suffixed = new RegExp(`(?<![\\w$.,])(${NUMBER})${MULTIPLIER}\\s?(${CODE})\\b`, "gi");
-  for (const match of text.matchAll(suffixed)) {
-    const amount = Number(match[1].replace(/,/g, "")) * multiplierValue(match[2]);
-    if (Number.isFinite(amount)) {
-      found.push({ text: match[0], index: match.index, amount, currency: normaliseCurrency(match[3]) });
-    }
-  }
+  const add = (match: RegExpMatchArray, token: string, multiplier: string | undefined, currency: string) => {
+    const number = readNumber(token);
+    const amount = number.value * multiplierValue(multiplier);
+    if (!Number.isFinite(amount)) return;
+    const tail = text.slice((match.index ?? 0) + match[0].length);
+    const ambiguous = number.ambiguous || (!multiplier && GROUPING_TAIL.test(tail));
+    found.push({ text: match[0], index: match.index ?? 0, amount, currency: normaliseCurrency(currency), ambiguous });
+  };
+  const prefixed = new RegExp(`(?<![A-Za-z])(${CURRENCY})\\s*(${NUMBER})${MULTIPLIER}`, "gi");
+  for (const match of text.matchAll(prefixed)) add(match, match[2], match[3], match[1]);
+  const suffixed = new RegExp(`(?<![\\w$.,])(?<!\\d[ \\u00a0])(${NUMBER})${MULTIPLIER}\\s?(${CODE})\\b`, "gi");
+  for (const match of text.matchAll(suffixed)) add(match, match[1], match[2], match[3]);
   found.sort((a, b) => a.index - b.index);
   const result: Money[] = [];
   for (const item of found) {
@@ -123,28 +135,43 @@ const NUMBER_WORDS: Record<string, number> = {
   ninety: 90,
 };
 
-const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
+const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, wk: 7, month: 30, mth: 30, year: 365, yr: 365 };
 
 const WORD_ALTERNATIVES = Object.keys(NUMBER_WORDS)
   .sort((a, b) => b.length - a.length)
   .join("|");
 
-/** Finds the first duration such as "30 days", "twelve (12) months" or "2-year". */
+const DURATION_SOURCE = `(?<![\\w.$,])(\\d+(?:\\.\\d+)?|${WORD_ALTERNATIVES})(?:\\s*\\(\\d+\\))?[\\s-]*(?:business |working |calendar |consecutive |continuous )?(day|week|wk|month|mth|year|yr)s?\\b`;
+
+function durationDays(count: number, unit: string): number {
+  if (Number.isInteger(count)) return count * UNIT_DAYS[unit];
+  // 1.5 years is 18 whole months, so it lines up with "18 months" in a comparison.
+  if (unit === "year" || unit === "yr") return Math.round(count * 12) * 30;
+  return Math.round(count * UNIT_DAYS[unit]);
+}
+
+/** Finds every duration such as "30 days", "twelve (12) months", "2-year", "1 yr" or "1.5 years". */
+export function parseDurations(text: string): Duration[] {
+  const found: Duration[] = [];
+  for (const match of text.matchAll(new RegExp(DURATION_SOURCE, "gi"))) {
+    const rawCount = match[1].toLowerCase();
+    const count = /^\d/.test(rawCount) ? Number(rawCount) : NUMBER_WORDS[rawCount];
+    if (!Number.isFinite(count)) continue;
+    found.push({ text: match[0], index: match.index ?? 0, days: durationDays(count, match[2].toLowerCase()) });
+  }
+  return found;
+}
+
+/** The first duration in the text, or null. */
 export function parseDuration(text: string): Duration | null {
-  const pattern = new RegExp(
-    `(?<![\\w.$,])(\\d+|${WORD_ALTERNATIVES})(?:\\s*\\(\\d+\\))?[\\s-]*(?:business |working |calendar )?(day|week|month|year)s?\\b`,
-    "i",
-  );
-  const match = pattern.exec(text);
-  if (!match) return null;
-  const rawCount = match[1].toLowerCase();
-  const count = /^\d+$/.test(rawCount) ? Number(rawCount) : NUMBER_WORDS[rawCount];
-  if (!Number.isFinite(count)) return null;
-  return {
-    text: match[0],
-    index: match.index,
-    days: count * UNIT_DAYS[match[2].toLowerCase()],
-  };
+  return parseDurations(text)[0] ?? null;
+}
+
+/** Whole months for durations that were written in months or years (12 months and 1 year are both 12). */
+export function wholeMonths(days: number): number | undefined {
+  if (days > 0 && days % 365 === 0) return (days / 365) * 12;
+  if (days > 0 && days % 30 === 0) return days / 30;
+  return undefined;
 }
 
 export function formatDuration(days: number): string {
@@ -249,4 +276,10 @@ export function formatIsoDate(iso: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!match) return iso;
   return `${Number(match[3])} ${MONTH_NAMES[Number(match[2]) - 1]} ${match[1]}`;
+}
+
+/** True for a real YYYY-MM-DD calendar date. */
+export function isRealIsoDate(iso: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return match !== null && toIso(Number(match[1]), Number(match[2]), Number(match[3])) === iso;
 }
