@@ -43,7 +43,7 @@ export const RULES: RuleInfo[] = [
     category: "limit",
     title: "Co-insurance or co-payment share",
     description:
-      "A sentence that mentions co-insurance or co-payment together with a percentage. The percentage is kept as text (it has no currency amount), so a comparison shows when two policies share costs differently.",
+      "A sentence that mentions co-insurance or co-payment with a percentage right before it (“20% co-payment”) or within 40 characters after it, in the same sentence. “No co-payment”, “waived” and “not applicable” are skipped. The percentage is kept as text (it has no currency amount), so a comparison shows when two policies share costs differently.",
     confidence: "Medium",
     example: "Co-insurance: 10% of the bill after the deductible",
   },
@@ -60,7 +60,7 @@ export const RULES: RuleInfo[] = [
     id: "exclusion.section-line",
     category: "exclusion",
     title: "Plain line under an exclusions heading",
-    description: "A non-bulleted line under an exclusions heading, or each item of an inline list such as “Exclusions: war, nuclear risks”.",
+    description: "A non-bulleted line under an exclusions heading, or each item of an inline list such as “Exclusions: war, nuclear risks”. A qualifier such as “unless …” stays with its item.",
     confidence: "Medium",
     example: "Injuries from professional sports are not payable.",
   },

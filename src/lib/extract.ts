@@ -1,5 +1,5 @@
 import { formatDuration, parseAmounts, parseDates, parseDuration, parseDurations } from "./parse";
-import type { Money } from "./parse";
+import type { Duration, Money } from "./parse";
 import {
   BULLET,
   CLAIM_CONTEXT,
@@ -33,6 +33,8 @@ export interface Segment {
   bullet: boolean;
   section: string;
   inExclusions: boolean;
+  /** True for the second and later part of a line split at ";". When it yields no field of its own, its text joins the previous value. */
+  continuesPrevious?: boolean;
 }
 
 const EXCERPT_MAX = 300;
@@ -55,18 +57,17 @@ export function isHeading(line: string): boolean {
 }
 
 const INTRO_HEADING = /^(?:the following|following|we (?:will|shall|do|does)|(?:this|the) (?:policy|insurer|company|plan)|these|this section)\b/i;
-const CURRENCY_AT_END = /(?:S\s?\$|US\$|A\$|HK\$|NT\$|\$|(?:SGD|USD|EUR|GBP|AUD|MYR|INR|HKD)\$?|RM|Rs\.?|₹|€|£)$/i;
+const CURRENCY_AT_END = /(?<![A-Za-z])(?:S\s?\$|US\$|A\$|HK\$|NT\$|\$|(?:SGD|USD|EUR|GBP|AUD|MYR|INR|HKD)\$?|RM|Rs\.?|₹|€|£)$/i;
 
 /** A table cell that holds a figure, a date or a "not covered" verdict, as opposed to more label text. */
 function isValueCell(cell: string): boolean {
-  const amount = parseAmounts(cell)[0];
-  if (amount && amount.index <= 12) return true;
-  const duration = parseDuration(cell);
-  if (duration && duration.index === 0) return true;
-  const date = parseDates(cell)[0];
-  if (date && date.index === 0) return true;
+  const text = cell.replace(/^(?:up to|upto|max(?:imum)?|from)\s+/i, "");
+  if (parseAmounts(text)[0]?.index === 0 || parseDuration(text)?.index === 0 || parseDates(text)[0]?.index === 0) return true;
   return /^(?:not covered|excluded|not payable|not eligible)\b/i.test(cell);
 }
+
+/** A label that ends here is the start of a sentence ("We will pay  S$5,000 ..."), not a table label. */
+const SENTENCE_LABEL_END = /\s(?:a|an|the|of|for|to|in|on|at|by|with|from|per|than|under|over|will|shall|may|must|can|is|are|be|pays?|covers?)$/i;
 
 /** Turns a table row such as "Baggage   S$3,000", "Baggage<TAB>S$3,000" or "| Baggage | S$3,000 |" into "Baggage: S$3,000". */
 function tableRow(line: string): string | null {
@@ -75,20 +76,28 @@ function tableRow(line: string): string | null {
   if (cells.length < 2) return null;
   const [label, ...rest] = cells;
   const value = rest.join(" ");
-  if (label.length > 60 || /[:.;,]$/.test(label) || label.includes(":") || !isValueCell(value)) return null;
+  if (label.length > 60 || /[:.;,]$/.test(label) || label.includes(":") || SENTENCE_LABEL_END.test(label) || !isValueCell(value)) return null;
+  // A row with several value columns (plan, ward, limit, deductible) cannot be turned into one label and value.
+  if (cells.length > 2 && rest.filter(isValueCell).length > 1) return null;
   return `${label}: ${value}`;
 }
 
 /** A line that is only a figure, date or duration: the value half of a label-then-value table. */
 function isValueOnly(text: string): boolean {
   if (text.length > 40) return false;
-  return [parseAmounts(text)[0], parseDuration(text), parseDates(text)[0]].some((found) => found?.index === 0);
+  return parseAmounts(text)[0]?.index === 0 || parseDuration(text)?.index === 0 || parseDates(text)[0]?.index === 0;
 }
 
 /** A short line with no sentence punctuation that follows a blank line reads as a section title. */
 function isStandaloneTitle(line: string): boolean {
   const words = line.split(/\s+/);
   return words.length <= 5 && !/[.;,:!?]$/.test(line) && !/\d/.test(line) && !BULLET.test(line) && parseAmounts(line).length === 0;
+}
+
+/** A plain line under an exclusion lead-in that states a labelled amount ("Baggage limit: S$3,000") is a limit, not another exclusion. */
+function isLimitLine(text: string): boolean {
+  const first = parseAmounts(text)[0];
+  return first !== undefined && (colonBefore(text, first.index) >= 0 || STRONG_LIMIT_WORDS.test(text)) && !EXCLUSION_SENTENCE.test(text);
 }
 
 function isShortTitle(line: string): boolean {
@@ -143,7 +152,9 @@ export function segmentText(rawText: string): Segment[] {
       afterBlank = true;
       continue;
     }
-    const nextLine = merged.slice(index + 1).find((item) => item.text)?.text ?? "";
+    let next = index + 1;
+    while (next < merged.length && !merged[next].text) next += 1;
+    const nextLine = merged[next]?.text ?? "";
     const introducesList = BULLET.test(nextLine) && isShortTitle(entry.text);
     const namedExclusions = EXCLUSION_HEADING.test(entry.text) && isShortTitle(entry.text);
     const standalone = (afterBlank && !blankIsNoise && isStandaloneTitle(entry.text)) || introducesList || namedExclusions;
@@ -159,16 +170,20 @@ export function segmentText(rawText: string): Segment[] {
       continue;
     }
     const bullet = BULLET.test(entry.text);
-    if (bullet) sectionBullets += 1;
-    else if (inExclusions && sectionBullets > 0) inExclusions = false;
     const stripped = entry.text.replace(BULLET, "").trim();
+    if (bullet) sectionBullets += 1;
+    else if (inExclusions && (sectionBullets > 0 || isLimitLine(stripped))) inExclusions = false;
     let parts = [stripped];
+    let semicolons = false;
     if (stripped.length > 220) parts = stripped.split(/(?<=[.;])\s+(?=[A-Z0-9])/);
-    else if (stripped.includes(";") && parseAmounts(stripped).length >= 2) parts = stripped.split(/(?<=;)\s+/);
-    for (const part of parts) {
-      if (part.length < 3) continue;
-      segments.push({ text: part, line: entry.line, bullet, section, inExclusions });
+    else if (stripped.includes(";") && parseAmounts(stripped).length >= 2) {
+      parts = stripped.split(/(?<=;)\s+/);
+      semicolons = true;
     }
+    parts.forEach((part, partIndex) => {
+      if (part.length < 3) return;
+      segments.push({ text: part, line: entry.line, bullet, section, inExclusions, continuesPrevious: semicolons && partIndex > 0 });
+    });
   }
   return segments;
 }
@@ -235,14 +250,35 @@ function makeField(
   };
 }
 
+const CO_SHARE_ALL = new RegExp(CO_SHARE.source, "gi");
+const PERCENT_BEFORE_CUE = /(?<![\d.])\d+(?:\.\d+)?\s?%\s*$/;
+/** Sticky: a percentage up to 40 characters after the cue. */
+const PERCENT_AFTER_CUE = /(.{0,40}?)(?<![\d.])(\d+(?:\.\d+)?\s?%)/y;
+const NEGATED_BEFORE_CUE = /\b(?:no|nil|zero|waived|not applicable)\s+(?:\w+\s+)?$/i;
+/** Between the cue and the percentage: a waiver, or the end of the sentence. */
+const BROKEN_GAP = /\b(?:not applicable|waived|n\/a)\b|[.;]\s/i;
+
+/** The percentage that belongs to a co-payment or co-insurance cue: just before it ("20% co-payment") or within 40 characters after it. */
+function coSharePercent(text: string): { cue: RegExpMatchArray; index: number } | null {
+  for (const cue of text.matchAll(CO_SHARE_ALL)) {
+    const start = cue.index ?? 0;
+    if (NEGATED_BEFORE_CUE.test(text.slice(Math.max(0, start - 24), start))) continue;
+    const from = Math.max(0, start - 24);
+    const before = PERCENT_BEFORE_CUE.exec(text.slice(from, start));
+    if (before) return { cue, index: from + before.index };
+    PERCENT_AFTER_CUE.lastIndex = start + cue[0].length;
+    const after = PERCENT_AFTER_CUE.exec(text);
+    if (after && !BROKEN_GAP.test(after[1])) return { cue, index: PERCENT_AFTER_CUE.lastIndex - after[2].length };
+  }
+  return null;
+}
+
 function extractCoShare(segment: Segment): PolicyField | null {
-  const cue = CO_SHARE.exec(segment.text);
-  if (!cue) return null;
-  const percent = /(?<![\d.])\d+(?:\.\d+)?\s?%/.exec(segment.text);
-  if (!percent) return null;
-  const label = /insurance/i.test(cue[1]) ? "Co-insurance" : "Co-payment";
+  const found = coSharePercent(segment.text);
+  if (!found) return null;
+  const label = /insurance/i.test(found.cue[1]) ? "Co-insurance" : "Co-payment";
   // The cap ("capped at S$3,000") is read as its own limit, so the percentage field stops before it.
-  const value = clauseFrom(segment.text, percent.index).split(/,\s*(?:capped|up to|subject to|maximum|limited)\b/i)[0];
+  const value = clauseFrom(segment.text, found.index).split(/,\s*(?:capped|up to|subject to|maximum|limited)\b/i)[0];
   return makeField(segment, "limit", "limit.percent", "medium", label, value);
 }
 
@@ -284,6 +320,10 @@ function extractLimit(segment: Segment): PolicyField | null {
   return makeField(segment, "limit", ruleId, confidence, label || "Amount stated", value, first.ambiguous ? {} : { amount: first.amount, currency: first.currency });
 }
 
+// A qualifier ("unless due to emergency", "whether or not pre-existing") belongs to the item before it, so a list is never split in front of one.
+const QUALIFIER = "(?:unless|except|whether|provided|including)\\b";
+const SEMICOLON_ITEMS = new RegExp(`\\s*;(?!\\s*${QUALIFIER})\\s*`, "i");
+const COMMA_ITEMS = new RegExp(`\\s*,(?!\\s*(?:(?:and|or)\\s+)?${QUALIFIER})\\s*(?:(?:and|or)\\s+)?`, "i");
 const NO_ITEMS = /^(?:none|nil|n\/a|not applicable|see\b)/i;
 
 function extractExclusions(segment: Segment): PolicyField[] {
@@ -303,7 +343,7 @@ function extractExclusions(segment: Segment): PolicyField[] {
   // "Exclusions: war, nuclear risks, and suicide within 12 months."
   const inline = /^([^:]{3,40}):\s*(\S.*)$/.exec(segment.text);
   if (inline && EXCLUSION_HEADING.test(inline[1]) && !/\d/.test(inline[1]) && !NO_ITEMS.test(inline[2])) {
-    const items = inline[2].split(inline[2].includes(";") ? /\s*;\s*/ : /\s*,\s*(?:(?:and|or)\s+)?/);
+    const items = inline[2].split(inline[2].includes(";") ? SEMICOLON_ITEMS : COMMA_ITEMS);
     return items
       .map((item) => item.replace(/[.;\s]+$/, ""))
       .filter((item) => item.length >= 3)
@@ -320,6 +360,32 @@ const WAITING_TOPIC =
 /** Labels that start with a pronoun or "no" say nothing about the topic. */
 const VAGUE_WAITING_LABEL = /^(?:no|nil|they|it|this|these|those|such)\b/i;
 const CLAUSE_SPLIT = /\s*;\s*|\s*,?\s*\b(?:but|however|whereas)\b,?\s*/i;
+/** "Moreover, a waiting period ..." and "In addition, ..." say nothing about the topic, so they are dropped from the clause. */
+const LEADING_CONNECTOR = /^(?:(?:moreover|furthermore|additionally|also|and|in addition)\b,?\s*)+/i;
+/** Only a comma or "and" between two durations. */
+const DURATION_JOIN = /^(?:,\s*(?:and\s+)?|\s+and\s+)$/;
+
+const UNIT_RANK = (text: string): number => (/year|yr/i.test(text) ? 3 : /month|mth/i.test(text) ? 2 : /week|wk/i.test(text) ? 1 : 0);
+
+/** "1 year, 6 months" and "3 months and 2 weeks" are one duration: the second unit is smaller than the first. */
+function continuesDuration(text: string, previous: Duration, next: Duration): boolean {
+  const gap = text.slice(previous.index + previous.text.length, next.index);
+  return DURATION_JOIN.test(gap) && UNIT_RANK(next.text) < UNIT_RANK(previous.text);
+}
+
+/** The first duration of the text, with any smaller units that follow it added on ("1 year, 6 months" is 18 months). */
+function firstDuration(text: string): Duration | null {
+  const all = parseDurations(text);
+  if (all.length === 0) return null;
+  let last = 0;
+  while (last + 1 < all.length && continuesDuration(text, all[last], all[last + 1])) last += 1;
+  const chain = all.slice(0, last + 1);
+  // Years count as 12 thirty-day months when months follow, so "1 year, 6 months" equals "18 months".
+  const hasMonths = chain.some((item) => UNIT_RANK(item.text) === 2);
+  const days = chain.reduce((sum, item) => sum + (hasMonths && UNIT_RANK(item.text) === 3 ? Math.round((item.days / 365) * 360) : item.days), 0);
+  const end = chain[last].index + chain[last].text.length;
+  return { text: text.slice(all[0].index, end), index: all[0].index, days };
+}
 
 function waitingLabel(text: string, fallback: string): string {
   const topic = WAITING_TOPIC.exec(text)?.[1];
@@ -330,12 +396,13 @@ function waitingLabel(text: string, fallback: string): string {
 function waitingClauses(text: string): string[] {
   const clauses: string[] = [];
   for (const part of text.split(CLAUSE_SPLIT)) {
-    const trimmed = part.trim();
+    const trimmed = part.trim().replace(LEADING_CONNECTOR, "");
     if (!trimmed) continue;
     const durations = parseDurations(trimmed);
     let start = 0;
     for (let i = 1; i < durations.length; i += 1) {
       const gapStart = durations[i - 1].index + durations[i - 1].text.length;
+      if (continuesDuration(trimmed, durations[i - 1], durations[i])) continue;
       const joins = [...trimmed.slice(gapStart, durations[i].index).matchAll(/,\s*(?:and\s+)?|\s+and\s+/g)];
       const join = joins[joins.length - 1];
       if (!join) continue;
@@ -356,7 +423,7 @@ function waitingNone(segment: Segment, clause: string): PolicyField {
 
 /** `inherit` is true when the previous clause was about waiting periods, so "9 months for maternity" keeps that meaning. */
 function waitingDuration(segment: Segment, clause: string, inherit: boolean, several: boolean): PolicyField | null {
-  const duration = parseDuration(clause);
+  const duration = firstDuration(clause);
   if (!duration) return null;
 
   let ruleId: string | null = null;
@@ -373,6 +440,8 @@ function waitingDuration(segment: Segment, clause: string, inherit: boolean, sev
     confidence = "low";
   }
   if (!ruleId) return null;
+  // "Surrender value: after the policy has been in force for 3 years" is a cash value rule, not a waiting period.
+  if (ruleId === "waiting.after" && /\b(?:value|bonus)\b/i.test(clause.slice(0, duration.index))) return null;
 
   const colon = colonBefore(clause, duration.index);
   let label: string;
@@ -410,14 +479,23 @@ function extractWaiting(segment: Segment): PolicyField[] {
     if (field) fields.push(field);
     inherit = none || WAITING_NAMED.test(clause) || (inherit && field !== null);
   }
-  return fields;
+  // "covered after 2 years; not covered in the first 2 years" says one thing twice. Named periods are never merged.
+  return fields.filter((field, index) => field.ruleId === "waiting.keyword" || field.ruleId === "waiting.none" || !fields.slice(0, index).some((other) => other.days === field.days));
 }
+
+const ADJACENT_CUE = new RegExp(`^\\s*\\(\\s*(${RENEWAL_CUE.source})`, "i");
 
 function lastCue(text: string): { text: string; index: number } | null {
   const pattern = new RegExp(RENEWAL_CUE.source, "gi");
   let cue: { text: string; index: number } | null = null;
   for (const match of text.matchAll(pattern)) cue = { text: match[0].toLowerCase(), index: match.index ?? 0 };
   return cue;
+}
+
+/** A cue after the date only counts when it sits in brackets right behind it: "31 December 2026 (expiry)". */
+function adjacentCue(text: string): { text: string; index: number } | null {
+  const match = ADJACENT_CUE.exec(text);
+  return match ? { text: match[1].toLowerCase(), index: 0 } : null;
 }
 
 /** `rangeIndex` is the position of the date after a "policy period" style cue: 0 for the start, 1 for the end. */
@@ -458,7 +536,7 @@ function extractRenewal(segment: Segment): PolicyField[] {
     const before = text.slice(clauseStart, date.index);
     if (/\b(?:date of birth|dob|born)\b/i.test(before)) continue;
     const found = lastCue(before);
-    const cue = found ?? lastCue(text.slice(dateEnd, clauseEnd));
+    const cue = found ?? adjacentCue(text.slice(dateEnd, clauseEnd));
     if (!cue) continue;
     const cueStart = clauseStart + (found ? found.index : 0);
     const rangeIndex = found ? dates.filter((other) => other.index > cueStart && other.index < date.index).length : 0;
@@ -478,6 +556,7 @@ function extractRenewal(segment: Segment): PolicyField[] {
 export function extractFields(rawText: string): PolicyField[] {
   const fields: PolicyField[] = [];
   const seen = new Set<string>();
+  let previous: PolicyField | undefined;
   const add = (field: PolicyField | null) => {
     if (!field) return;
     const key = `${field.category}|${field.label.toLowerCase()}|${field.value.toLowerCase()}`;
@@ -486,6 +565,7 @@ export function extractFields(rawText: string): PolicyField[] {
     fields.push(field);
   };
   for (const segment of segmentText(rawText)) {
+    const before = fields.length;
     extractExclusions(segment).forEach(add);
     if (!segment.inExclusions) {
       add(extractCoShare(segment));
@@ -493,6 +573,15 @@ export function extractFields(rawText: string): PolicyField[] {
     }
     extractWaiting(segment).forEach(add);
     extractRenewal(segment).forEach(add);
+    // "Deductible: S$3,500 (Class A); S$2,000 (Class B1)": a part with no field of its own is kept in the value before it.
+    if (fields.length > before) {
+      previous = fields[fields.length - 1];
+    } else if (segment.continuesPrevious && previous) {
+      previous.value = truncate(`${previous.value}; ${segment.text.replace(/[.;\s]+$/, "")}`, VALUE_MAX * 2);
+      previous.excerpt = truncate(`${previous.excerpt} ${segment.text}`, EXCERPT_MAX);
+    } else {
+      previous = undefined;
+    }
   }
   return fields;
 }

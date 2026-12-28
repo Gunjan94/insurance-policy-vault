@@ -79,6 +79,10 @@ function readNumber(token: string): { value: number; ambiguous: boolean } {
   return { value: Number(token.replace(/,/g, "")), ambiguous: /^\d{1,3}\.\d{3}$/.test(token) };
 }
 
+// Built once: matchAll copies the pattern, so sharing these between calls is safe and avoids re-creating them for every line.
+const PREFIXED_AMOUNT = new RegExp(`(?<![A-Za-z])(${CURRENCY})\\s*(${NUMBER})${MULTIPLIER}`, "gi");
+const SUFFIXED_AMOUNT = new RegExp(`(?<![\\w$.,])(?<!\\d[ \\u00a0])(${NUMBER})${MULTIPLIER}\\s?(${CODE})\\b`, "gi");
+
 /** Finds every currency amount in the text, in order of appearance. */
 export function parseAmounts(text: string): Money[] {
   const found: Money[] = [];
@@ -90,10 +94,8 @@ export function parseAmounts(text: string): Money[] {
     const ambiguous = number.ambiguous || (!multiplier && GROUPING_TAIL.test(tail));
     found.push({ text: match[0], index: match.index ?? 0, amount, currency: normaliseCurrency(currency), ambiguous });
   };
-  const prefixed = new RegExp(`(?<![A-Za-z])(${CURRENCY})\\s*(${NUMBER})${MULTIPLIER}`, "gi");
-  for (const match of text.matchAll(prefixed)) add(match, match[2], match[3], match[1]);
-  const suffixed = new RegExp(`(?<![\\w$.,])(?<!\\d[ \\u00a0])(${NUMBER})${MULTIPLIER}\\s?(${CODE})\\b`, "gi");
-  for (const match of text.matchAll(suffixed)) add(match, match[1], match[2], match[3]);
+  for (const match of text.matchAll(PREFIXED_AMOUNT)) add(match, match[2], match[3], match[1]);
+  for (const match of text.matchAll(SUFFIXED_AMOUNT)) add(match, match[1], match[2], match[3]);
   found.sort((a, b) => a.index - b.index);
   const result: Money[] = [];
   for (const item of found) {
@@ -150,10 +152,12 @@ function durationDays(count: number, unit: string): number {
   return Math.round(count * UNIT_DAYS[unit]);
 }
 
+const DURATION = new RegExp(DURATION_SOURCE, "gi");
+
 /** Finds every duration such as "30 days", "twelve (12) months", "2-year", "1 yr" or "1.5 years". */
 export function parseDurations(text: string): Duration[] {
   const found: Duration[] = [];
-  for (const match of text.matchAll(new RegExp(DURATION_SOURCE, "gi"))) {
+  for (const match of text.matchAll(DURATION)) {
     const rawCount = match[1].toLowerCase();
     const count = /^\d/.test(rawCount) ? Number(rawCount) : NUMBER_WORDS[rawCount];
     if (!Number.isFinite(count)) continue;
@@ -211,6 +215,9 @@ function toIso(year: number, month: number, day: number): string | null {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+const DAY_MONTH = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(?:of\\s+)?(${MONTH_PATTERN})\\.?,?\\s+(\\d{4})\\b`, "gi");
+const MONTH_DAY = new RegExp(`\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "gi");
+
 /** Finds calendar dates. Numeric dates are read day-first unless the month would be invalid. */
 export function parseDates(text: string): FoundDate[] {
   const found: FoundDate[] = [];
@@ -231,12 +238,10 @@ export function parseDates(text: string): FoundDate[] {
       push(m, toIso(year, second, first), first <= 12 && second <= 12 && first !== second);
     }
   }
-  const dayMonth = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(?:of\\s+)?(${MONTH_PATTERN})\\.?,?\\s+(\\d{4})\\b`, "gi");
-  for (const m of text.matchAll(dayMonth)) {
+  for (const m of text.matchAll(DAY_MONTH)) {
     push(m, toIso(Number(m[3]), monthNumber(m[2]), Number(m[1])));
   }
-  const monthDay = new RegExp(`\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "gi");
-  for (const m of text.matchAll(monthDay)) {
+  for (const m of text.matchAll(MONTH_DAY)) {
     push(m, toIso(Number(m[3]), monthNumber(m[1]), Number(m[2])));
   }
 

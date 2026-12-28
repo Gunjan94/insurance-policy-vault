@@ -51,11 +51,18 @@ const UNIT_PATTERNS: [string, RegExp][] = [
   ["claim", /\b(?:per|each(?: and every)?|every|a)\s+(?:claim|incident|illness|disability|event|item|procedure)\b/i],
   ["trip", /\b(?:per|each(?: and every)?|every|a)\s+trip\b/i],
   ["person", /\b(?:per|each(?: and every)?|every|a)\s+(?:insured\s+)?person\b/i],
-  ["policy year", /\b(?:per|each(?: and every)?|every|a)\s+(?:policy\s+)?(?:year|annum)\b|\bannual(?:ly)?\b|\bper policy year\b/i],
+  ["policy year", /\b(?:per|each(?: and every)?|every|a)\s+(?:policy\s+)?(?:year|annum)\b|\bannual(?:ly)?\b|\byearly\b|\bp\.a\b/i],
+  ["month", /\b(?:per|each(?: and every)?|every|a)\s+month\b|\bmonthly\b|\/\s?month\b/i],
+  ["week", /\b(?:per|each(?: and every)?|every|a)\s+week\b|\bweekly\b|\/\s?week\b/i],
+  ["admission", /\b(?:per|each(?: and every)?|every|a)\s+(?:hospital\s+)?admission\b/i],
+  ["accident", /\b(?:per|each(?: and every)?|every|a)\s+accident\b/i],
+  ["delivery", /\b(?:per|each(?: and every)?|every|a)\s+delivery\b/i],
 ];
 
+/** The unit comes only from the words next to the first amount, so a label or a second figure cannot change it. */
 function unitOf(field: PolicyField): string | undefined {
-  const text = `${field.label} ${field.value}`;
+  const amounts = parseAmounts(field.value);
+  const text = amounts.length ? field.value.slice(amounts[0].index, amounts[1]?.index) : field.value;
   return UNIT_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
 }
 
