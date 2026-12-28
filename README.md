@@ -53,8 +53,8 @@ First-time Playwright setup: `npx playwright install chromium`.
 
 ## Tests
 
-- **Unit (Vitest).** 103 tests covering money, duration and date parsing, every extraction rule (including the wordings found in a manual audit: table rows, Indian digit grouping, negated waiting periods, exclusion lead-ins), editing, comparison units and durations, the checklist, search and filters, storage recovery from corrupt data, JSON import validation, the Content-Security-Policy meta tags, CSV formula-injection guarding and HTML report escaping.
-- **End to end (Playwright).** Six tests, each failing on any Content-Security-Policy violation: PDF, DOCX and TXT ingestion; a PDF benefit table read row by row; pasted text and unsupported-file errors; editing, saving and reload persistence; comparison with HTML, CSV and JSON export and a JSON round trip; the checklist.
+- **Unit (Vitest).** 133 tests covering money, duration and date parsing, every extraction rule (including the wordings found in two manual audits: table rows, Indian digit grouping, negated waiting periods, exclusion lead-ins), a golden test of 12 synthetic policy texts that catches extractor changes, editing, comparison units and durations, the checklist, search and filters, storage recovery from corrupt data, JSON import validation, the Content-Security-Policy meta tags, CSV formula-injection guarding and HTML report escaping.
+- **End to end (Playwright).** Seven tests, each failing on any Content-Security-Policy violation: PDF, DOCX and TXT ingestion; a PDF benefit table read row by row; pasted text and unsupported-file errors; editing, saving and reload persistence; comparison with HTML, CSV and JSON export and a JSON round trip; the checklist; the How it works page fitting a 375px phone.
 
 ## Privacy
 
